@@ -21,6 +21,8 @@
 # giornaliero) quando la mole di dati storici crescerà.
 # ============================================================
 
+from periodi import incluso_storico
+
 TIPI_GIAC = ["bufala_dop", "bufala", "vaccino", "semilavorato_bufala", "semilavorato_vaccino"]
 
 
@@ -40,11 +42,13 @@ def _prodotti_e_primario_dop(client, caseificio_id):
         client.table("prodotti")
         .select("*")
         .eq("caseificio_id", caseificio_id)
-        .eq("attivo", True)
         .eq("mostra_in_produzioni", True)
         .execute()
         .data
     )
+    # calcolo STORICO (giacenze cumulative): servono anche i prodotti disattivati da una certa data,
+    # perche' hanno produzioni nel passato (richiesta 22/11: le modifiche valgono solo dal periodo)
+    prodotti = [p for p in prodotti if incluso_storico(p)]
     primario = next((p for p in prodotti if p["is_dop"] and p.get("stabilisce_resa")), None)
     return prodotti, primario
 
