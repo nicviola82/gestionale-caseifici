@@ -10,6 +10,7 @@ import datetime as _dt
 from db import get_client
 from auth import login_form, logout_button, is_owner
 from ui_helpers import mostra_header_caseificio
+from periodi import attivo_nel_periodo
 
 st.set_page_config(page_title="Dati Inseriti", layout="wide")
 if not login_form():
@@ -49,11 +50,13 @@ conferitori = (
     client.table("conferitori")
     .select("*, conferitori_tipi_latte(tipo_latte)")
     .eq("caseificio_id", caseificio_id)
-    .eq("attivo", True)
     .order("ordine")
     .execute()
     .data
 )
+# solo i conferitori attivi nel periodo selezionato: uno eliminato/disattivato DA una certa data
+# resta visibile nei periodi precedenti (richiesta 22/11)
+conferitori = [c for c in conferitori if attivo_nel_periodo(c, periodo_inizio, periodo_fine)]
 
 if not conferitori:
     st.info("Nessun conferitore attivo. Vai su 'Conferitori' per aggiungerne o attivarne uno.")
