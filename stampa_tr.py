@@ -43,6 +43,7 @@ from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 
 import registro_calc
+from periodi import attivo_alla_data
 
 FOGLIO = "tr"
 N_COLONNE = 7
@@ -79,22 +80,24 @@ def _caseificio_is_dop(client, caseificio_id):
     return c, bool(c and c.get("is_dop"))
 
 
-def _conferitori_attivi_categoria(client, caseificio_id, tipi_conferitore, tipo_latte):
+def _conferitori_attivi_categoria(client, caseificio_id, tipi_conferitore, tipo_latte, data_giorno=None):
     """Tutti i conferitori ATTIVI di quella categoria, indipendentemente da cosa hanno
     conferito quel giorno - determina se il blocco esiste e quali righe mostrare."""
     conferitori = (
         client.table("conferitori")
         .select("*, conferitori_tipi_latte(tipo_latte)")
         .eq("caseificio_id", caseificio_id)
-        .eq("attivo", True)
         .in_("tipo", tipi_conferitore)
         .order("ordine")
         .execute()
         .data
     )
+    # attivo IN QUEL GIORNO (non "oggi"): un conferitore eliminato/disattivato da una certa data
+    # resta nei fogli dei giorni precedenti (richiesta 22/11)
     return [
         c for c in conferitori
         if tipo_latte in [t["tipo_latte"] for t in c.get("conferitori_tipi_latte", [])]
+        and (data_giorno is None or attivo_alla_data(c, data_giorno))
     ]
 
 
@@ -139,7 +142,7 @@ def _prodotti_ammessi_nel_periodo(client, caseificio_id, data_da, data_a):
     un giorno nel periodo - un prodotto mai fatto nel periodo non compare in nessun giorno."""
     prodotti = (
         client.table("prodotti").select("*")
-        .eq("caseificio_id", caseificio_id).eq("attivo", True).eq("mostra_in_produzioni", True)
+        .eq("caseificio_id", caseificio_id).eq("mostra_in_produzioni", True)
         .order("nome").execute().data
     )
     if not prodotti:
@@ -187,7 +190,7 @@ def _latte_dop_per_gruppo(client, caseificio_id, data_giorno, resa, is_dop_prodo
         return 0.0
     prodotti = (
         client.table("prodotti").select("*")
-        .eq("caseificio_id", caseificio_id).eq("attivo", True).eq("is_dop", is_dop_prodotto)
+        .eq("caseificio_id", caseificio_id).eq("is_dop", is_dop_prodotto)
         .execute().data
     )
     prodotti = [p for p in prodotti if "ricotta" not in p["nome"].lower()]
@@ -215,8 +218,8 @@ def _latte_dop_per_gruppo(client, caseificio_id, data_giorno, resa, is_dop_prodo
 
 
 def _cagliata_conferitori(client, caseificio_id, data_giorno):
-    conf_b = _conferitori_attivi_categoria(client, caseificio_id, ["allevatore", "caseificio", "intermediario"], "semilavorato_bufala")
-    conf_v = _conferitori_attivi_categoria(client, caseificio_id, ["allevatore", "caseificio", "intermediario"], "semilavorato_vaccino")
+    conf_b = _conferitori_attivi_categoria(client, caseificio_id, ["allevatore", "caseificio", "intermediario"], "semilavorato_bufala", data_giorno)
+    conf_v = _conferitori_attivi_categoria(client, caseificio_id, ["allevatore", "caseificio", "intermediario"], "semilavorato_vaccino", data_giorno)
     return _righe_dati_categoria(client, conf_b, data_giorno), _righe_dati_categoria(client, conf_v, data_giorno)
 
 
@@ -346,31 +349,31 @@ def _compila_tr(ws, client, caseificio_id, data_giorno, prodotti_ammessi=None):
 
     if is_dop:
         riga = _sottosezione(ws, riga, "Allevamenti — Bufala DOP")
-        conf = _conferitori_attivi_categoria(client, caseificio_id, ["allevatore"], "bufala_dop")
+        conf = _conferitori_attivi_categoria(client, caseificio_id, ["allevatore"], "bufala_dop", data_giorno)
         righe_d = _righe_dati_categoria(client, conf, data_giorno)
         totali["bufala_dop"] += sum(r["kg"] for r in righe_d)
         riga = _tabella_conferitori(ws, riga, righe_d) + 1
 
         riga = _sottosezione(ws, riga, "Caseifici — Bufala DOP")
-        conf = _conferitori_attivi_categoria(client, caseificio_id, ["caseificio"], "bufala_dop")
+        conf = _conferitori_attivi_categoria(client, caseificio_id, ["caseificio"], "bufala_dop", data_giorno)
         righe_d = _righe_dati_categoria(client, conf, data_giorno)
         totali["bufala_dop"] += sum(r["kg"] for r in righe_d)
         riga = _tabella_conferitori(ws, riga, righe_d) + 1
 
     riga = _sottosezione(ws, riga, "Caseifici — Bufala non-DOP")
-    conf = _conferitori_attivi_categoria(client, caseificio_id, ["caseificio"], "bufala")
+    conf = _conferitori_attivi_categoria(client, caseificio_id, ["caseificio"], "bufala", data_giorno)
     righe_d = _righe_dati_categoria(client, conf, data_giorno)
     totali["bufala"] += sum(r["kg"] for r in righe_d)
     riga = _tabella_conferitori(ws, riga, righe_d) + 1
 
     riga = _sottosezione(ws, riga, "Allevamenti — Bufala non-DOP")
-    conf = _conferitori_attivi_categoria(client, caseificio_id, ["allevatore"], "bufala")
+    conf = _conferitori_attivi_categoria(client, caseificio_id, ["allevatore"], "bufala", data_giorno)
     righe_d = _righe_dati_categoria(client, conf, data_giorno)
     totali["bufala"] += sum(r["kg"] for r in righe_d)
     riga = _tabella_conferitori(ws, riga, righe_d) + 1
 
     riga = _sottosezione(ws, riga, "Latte vaccino")
-    conf = _conferitori_attivi_categoria(client, caseificio_id, ["allevatore", "caseificio", "intermediario"], "vaccino")
+    conf = _conferitori_attivi_categoria(client, caseificio_id, ["allevatore", "caseificio", "intermediario"], "vaccino", data_giorno)
     righe_d = _righe_dati_categoria(client, conf, data_giorno)
     totali["vaccino"] += sum(r["kg"] for r in righe_d)
     riga = _tabella_conferitori(ws, riga, righe_d) + 1
