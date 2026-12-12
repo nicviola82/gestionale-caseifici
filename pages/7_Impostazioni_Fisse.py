@@ -6,10 +6,10 @@
 # senza cancellare lo storico dei valori precedenti.
 # ============================================================
 import streamlit as st
-import datetime as _dt
 from db import get_client
 from auth import login_form, logout_button, is_owner
 from ui_helpers import mostra_header_caseificio
+from periodi import data_effetto
 
 st.set_page_config(page_title="Impostazioni Fisse", layout="wide")
 if not login_form():
@@ -132,8 +132,17 @@ def display_valore(campo, valore):
     return valore
 
 
+# Le modifiche valgono DAL periodo selezionato (inizio settimana/mese), non da "sempre" ne' da
+# una data scelta a caso (richiesta 22/11); i valori mostrati sono quelli in vigore in quel giorno.
+DATA_EFFETTO = data_effetto(st.session_state)
+if st.session_state.get("periodo_inizio"):
+    st.info(f"Le modifiche valgono dal **{DATA_EFFETTO.strftime('%d/%m/%Y')}** (inizio del periodo selezionato); i periodi precedenti restano com'erano. Puoi comunque cambiare la data nel campo 'In vigore da'.")
+else:
+    st.warning("Nessun periodo selezionato: la data proposta e' OGGI. Seleziona un periodo dalla pagina principale per proporre l'inizio del periodo.")
+
+
 def valore_attuale(campo, alla_data=None):
-    alla_data = alla_data or _dt.date.today()
+    alla_data = alla_data or DATA_EFFETTO
     righe = (
         client.table("impostazioni_registro")
         .select("*")
@@ -151,7 +160,7 @@ def valore_attuale(campo, alla_data=None):
 # ------------------------------------------------------------
 # BLOCCO: VALORI ATTUALI (raggruppati per sezione)
 # ------------------------------------------------------------
-st.subheader("Valori attuali")
+st.subheader(f"Valori in vigore al {DATA_EFFETTO.strftime('%d/%m/%Y')}")
 gruppi = ["Generale / MBC", "MBC", "RBC"]
 for gruppo in gruppi:
     campi_gruppo = [c for c, info in CAMPI.items() if info["gruppo"] == gruppo]
@@ -206,12 +215,15 @@ if is_owner():
             scelte = st.multiselect("Tipo", info["opzioni"], key=f"if_input_scelte_{campo_sel}")
         nuovo_valore = serializza_speciale(si_no, scelte)
 
-    data_da = st.date_input("In vigore da", value=_dt.date.today(), key="if_input_data")
+    data_da = st.date_input("In vigore da", value=DATA_EFFETTO, key=f"if_input_data_{DATA_EFFETTO}", format="DD/MM/YYYY")
 
     if st.button("Salva", key="if_salva"):
         if not valido:
             st.warning("Inserisci un valore.")
         else:
+            # se esiste gia' un valore per lo stesso campo con la stessa data "In vigore da", lo si
+            # sostituisce (evita due righe uguali con valori diversi)
+            client.table("impostazioni_registro").delete().eq("caseificio_id", caseificio_id).eq("campo", campo_sel).eq("data_da", str(data_da)).execute()
             client.table("impostazioni_registro").insert({
                 "caseificio_id": caseificio_id, "campo": campo_sel,
                 "valore": nuovo_valore, "data_da": str(data_da),
