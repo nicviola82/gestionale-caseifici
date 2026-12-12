@@ -11,6 +11,7 @@ import datetime as _dt
 from db import get_client
 from auth import login_form, logout_button, is_owner
 from ui_helpers import mostra_header_caseificio
+from periodi import attivo_nel_periodo
 
 st.set_page_config(page_title="Registro", layout="wide")
 if not login_form():
@@ -78,12 +79,14 @@ prodotti = (
     client.table("prodotti")
     .select("*")
     .eq("caseificio_id", caseificio_id)
-    .eq("attivo", True)
     .eq("mostra_in_produzioni", True)
     .order("nome")
     .execute()
     .data
 )
+# solo i prodotti attivi nel periodo selezionato (uno eliminato/disattivato DA una certa data
+# resta visibile nei periodi precedenti - richiesta 22/11)
+prodotti = [p for p in prodotti if attivo_nel_periodo(p, periodo_inizio, periodo_fine)]
 prodotto_primario_dop = next((p for p in prodotti if p["is_dop"] and p.get("stabilisce_resa")), None)
 
 # mozzarella declassata = prodotti non-DOP famiglia bufala (no mista/vaccina)
