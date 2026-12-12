@@ -20,6 +20,7 @@
 # disponibile, poi somma i risultati in memoria.
 # ============================================================
 import datetime as _dt
+from periodi import incluso_storico
 
 import registro_calc
 
@@ -52,8 +53,9 @@ def _kg_prodotto_giorno(client, prodotto_id, data_giorno):
 
 def _trova_prodotto(client, caseificio_id, nome_contiene, solo_dop=None):
     prodotti = (
-        client.table("prodotti").select("*").eq("caseificio_id", caseificio_id).eq("attivo", True).execute().data
+        client.table("prodotti").select("*").eq("caseificio_id", caseificio_id).execute().data
     )
+    prodotti = [p for p in prodotti if incluso_storico(p)]  # anche disattivati da una certa data (storico)
     match = [p for p in prodotti if nome_contiene.lower() in p["nome"].lower()]
     if solo_dop is not None:
         match = [p for p in match if p["is_dop"] == solo_dop]
