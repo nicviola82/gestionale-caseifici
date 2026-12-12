@@ -67,6 +67,7 @@ import datetime as _dt
 import openpyxl
 
 import registro_calc
+from periodi import attivo_alla_data
 from stampa_mbc import get_registro_giacenza_apertura, get_prodotto_e_produzione_giorno, TEMPLATE_PATH
 
 FOGLIO = "tr"
@@ -126,22 +127,24 @@ def _caseificio_is_dop(client, caseificio_id):
     return bool(c and c.get("is_dop"))
 
 
-def _conferitori_attivi_categoria(client, caseificio_id, tipi_conferitore, tipo_latte):
+def _conferitori_attivi_categoria(client, caseificio_id, tipi_conferitore, tipo_latte, data_giorno=None):
     """Ritorna TUTTI i conferitori attivi di quella categoria (indipendentemente da cosa
     hanno conferito quel giorno) - determina se il blocco esiste."""
     conferitori = (
         client.table("conferitori")
         .select("*, conferitori_tipi_latte(tipo_latte)")
         .eq("caseificio_id", caseificio_id)
-        .eq("attivo", True)
         .in_("tipo", tipi_conferitore)
         .order("ordine")
         .execute()
         .data
     )
+    # attivo IN QUEL GIORNO (non "oggi"): un conferitore eliminato/disattivato da una certa data
+    # resta nei fogli dei giorni precedenti (richiesta 22/11)
     return [
         c for c in conferitori
         if tipo_latte in [t["tipo_latte"] for t in c.get("conferitori_tipi_latte", [])]
+        and (data_giorno is None or attivo_alla_data(c, data_giorno))
     ]
 
 
@@ -261,7 +264,6 @@ def _prodotti_ammessi_nel_periodo(client, caseificio_id, data_da, data_a):
         client.table("prodotti")
         .select("*")
         .eq("caseificio_id", caseificio_id)
-        .eq("attivo", True)
         .eq("mostra_in_produzioni", True)
         .order("nome")
         .execute()
@@ -326,7 +328,6 @@ def _latte_dop_per_gruppo(client, caseificio_id, data_giorno, resa, is_dop_prodo
         client.table("prodotti")
         .select("*")
         .eq("caseificio_id", caseificio_id)
-        .eq("attivo", True)
         .eq("is_dop", is_dop_prodotto)
         .execute()
         .data
@@ -410,7 +411,7 @@ def _compila_tr(ws, client, caseificio_id, data_giorno, prodotti_ammessi=None):
         if richiede_dop and not is_dop:
             conferitori = []
         else:
-            conferitori = _conferitori_attivi_categoria(client, caseificio_id, tipi_conferitore, tipo_latte)
+            conferitori = _conferitori_attivi_categoria(client, caseificio_id, tipi_conferitore, tipo_latte, data_giorno)
         righe_dati = _righe_dati_categoria(client, conferitori, data_giorno)
         if tipo_latte in totali:
             totali[tipo_latte] += sum(r["kg"] for r in righe_dati)
@@ -434,16 +435,14 @@ def _compila_tr(ws, client, caseificio_id, data_giorno, prodotti_ammessi=None):
     # ------------------------------------------------------------
     riga_cagliata_buf = RIGA_CAGLIATA + offset
     conferitori_cag_buf = _conferitori_attivi_categoria(
-        client, caseificio_id, ["allevatore", "caseificio", "intermediario"], "semilavorato_bufala"
-    )
+        client, caseificio_id, ["allevatore", "caseificio", "intermediario"], "semilavorato_bufala", data_giorno)
     righe_cag_buf = _righe_dati_categoria(client, conferitori_cag_buf, data_giorno)
     delta = _scrivi_blocco(ws, riga_cagliata_buf, N_RIGHE_TEMPLATE_CAGLIATA_BUFALA, righe_cag_buf, "CAGLIATA BUFALA")
     offset += delta
 
     riga_cagliata_vacc = RIGA_CAGLIATA + offset  # subito dopo il blocco cagliata bufala
     conferitori_cag_vacc = _conferitori_attivi_categoria(
-        client, caseificio_id, ["allevatore", "caseificio", "intermediario"], "semilavorato_vaccino"
-    )
+        client, caseificio_id, ["allevatore", "caseificio", "intermediario"], "semilavorato_vaccino", data_giorno)
     righe_cag_vacc = _righe_dati_categoria(client, conferitori_cag_vacc, data_giorno)
     delta = _scrivi_blocco(ws, riga_cagliata_vacc, N_RIGHE_TEMPLATE_CAGLIATA_VACCINA, righe_cag_vacc, "CAGLIATA VACCINA")
     offset += delta
