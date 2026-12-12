@@ -16,6 +16,7 @@ import pandas as pd
 from db import get_client
 from auth import login_form, logout_button, is_owner
 from ui_helpers import mostra_header_caseificio
+from periodi import data_effetto, attivo_alla_data
 
 st.set_page_config(page_title="Conferitori", layout="wide")
 if not login_form():
@@ -30,6 +31,14 @@ caseificio_id = st.session_state.get("caseificio_id")
 if not caseificio_id:
     st.info("Seleziona un caseificio dalla pagina principale.")
     st.stop()
+
+# Le attivazioni/disattivazioni/eliminazioni valgono DAL periodo selezionato (inizio settimana/mese),
+# mai sui periodi precedenti (richiesta 22/11). Se non e' selezionato nessun periodo, da oggi.
+DATA_EFFETTO = data_effetto(st.session_state)
+if st.session_state.get("periodo_inizio"):
+    st.info(f"Le modifiche di attivazione/eliminazione valgono dal **{DATA_EFFETTO.strftime('%d/%m/%Y')}** (inizio del periodo selezionato). I periodi precedenti restano com'erano.")
+else:
+    st.warning("Nessun periodo selezionato: le modifiche di attivazione/eliminazione varranno da OGGI. Seleziona un periodo dalla pagina principale per sceglierne l'inizio.")
 
 TIPI_LATTE = ["bufala_dop", "bufala", "vaccino", "semilavorato_bufala", "semilavorato_vaccino",
               "bufala_congelato", "vaccino_congelato", "altro"]
@@ -137,14 +146,20 @@ else:
         col1, col2, col3, col4, col5 = st.columns([1, 4, 1, 1, 1])
 
         with col1:
-            nuovo_stato = st.checkbox("Attivo", value=c["attivo"], key=f"att_{c['id']}")
-            if nuovo_stato != c["attivo"] and is_owner():
-                client.table("conferitori").update({"attivo": nuovo_stato}).eq("id", c["id"]).execute()
+            stato_alla_data = attivo_alla_data(c, DATA_EFFETTO)
+            nuovo_stato = st.checkbox("Attivo", value=stato_alla_data, key=f"att_{c['id']}_{DATA_EFFETTO}")
+            if nuovo_stato != stato_alla_data and is_owner():
+                if nuovo_stato:
+                    client.table("conferitori").update({"attivo": True, "disattivato_dal": None}).eq("id", c["id"]).execute()
+                else:
+                    client.table("conferitori").update({"attivo": False, "disattivato_dal": str(DATA_EFFETTO)}).eq("id", c["id"]).execute()
                 st.rerun()
 
         with col2:
             sigla = f" [{c['codice_abbreviativo']}]" if c.get("codice_abbreviativo") else ""
             st.write(f"**#{c['ordine']} - {c['ragione_sociale']}**{sigla} ({c['tipo']}) — latte: {tipi}")
+            if c.get("disattivato_dal") and not c["attivo"]:
+                st.caption(f"Attivo fino al {(_dt.date.fromisoformat(c['disattivato_dal']) - _dt.timedelta(days=1)).strftime('%d/%m/%Y')}")
             extra = []
             if c.get("codice_stalla"):
                 extra.append(f"Cod. stalla: {c['codice_stalla']}")
@@ -253,13 +268,21 @@ else:
 
         with col5:
             if is_owner():
-                if st.button("🗑️", key=f"del_{c['id']}", help="Elimina conferitore"):
+                if st.button("🗑️", key=f"del_{c['id']}", help="Elimina conferitore dal periodo selezionato in poi"):
                     st.session_state[f"conferma_del_{c['id']}"] = True
                 if st.session_state.get(f"conferma_del_{c['id']}"):
+                    st.caption(f"Sparira' dal {DATA_EFFETTO.strftime('%d/%m/%Y')} in poi; i periodi precedenti restano invariati.")
                     if st.button("Conferma eliminazione", key=f"del_conferma_{c['id']}"):
-                        client.table("conferitori").delete().eq("id", c["id"]).execute()
+                        ha_dati = client.table("conferimenti").select("id").eq("conferitore_id", c["id"]).limit(1).execute().data
+                        if ha_dati:
+                            # ha uno storico: NON si cancella (si perderebbero i conferimenti passati),
+                            # si chiude solo dal periodo selezionato
+                            client.table("conferitori").update({"attivo": False, "disattivato_dal": str(DATA_EFFETTO)}).eq("id", c["id"]).execute()
+                            st.success(f"Eliminato dal {DATA_EFFETTO.strftime('%d/%m/%Y')} in poi. Lo storico precedente e' stato conservato.")
+                        else:
+                            client.table("conferitori").delete().eq("id", c["id"]).execute()
+                            st.success("Eliminato (non aveva nessun conferimento registrato).")
                         st.session_state.pop(f"conferma_del_{c['id']}", None)
-                        st.success("Eliminato.")
                         st.rerun()
 
 # ------------------------------------------------------------
