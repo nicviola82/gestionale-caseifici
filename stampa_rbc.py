@@ -18,6 +18,7 @@ import shutil
 import openpyxl
 
 import siero
+from periodi import config_lotto_alla_data
 from stampa_mbc import (
     get_anagrafica, get_impostazione, get_produzione_giorno, numero_scheda, scheda_n,
     calcola_lotto, r_int,
@@ -48,7 +49,7 @@ def _scadenza_corta(prodotto, data_giorno):
     per RBC T78, diverso dalla regola generale GG/MM/AAAA usata nel resto del programma."""
     if not prodotto:
         return ""
-    giorni = int(prodotto.get("giorni_scadenza") or 0)
+    _, giorni = config_lotto_alla_data(prodotto, data_giorno)  # giorni in vigore in quel giorno
     return (data_giorno + _dt.timedelta(days=giorni)).strftime("%d/%m/%y")
 
 
