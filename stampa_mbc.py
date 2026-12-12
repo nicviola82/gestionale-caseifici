@@ -13,6 +13,7 @@ import shutil
 import openpyxl
 
 import registro_calc
+from periodi import attivo_alla_data, config_lotto_alla_data
 import siero
 
 TEMPLATE_PATH = "templates_dop.xlsx"  # percorso del file originale scaricato da GitHub
@@ -81,11 +82,11 @@ def get_conferimenti_per_categoria(client, caseificio_id, data_giorno, tipi_conf
         client.table("conferitori")
         .select("*, conferitori_tipi_latte(tipo_latte)")
         .eq("caseificio_id", caseificio_id)
-        .eq("attivo", True)
         .in_("tipo", tipi_conferitore)
         .execute()
         .data
     )
+    conferitori = [c for c in conferitori if attivo_alla_data(c, data_giorno)]  # attivo IN QUEL GIORNO
     ids = [
         c["id"] for c in conferitori
         if tipo_latte in [t["tipo_latte"] for t in c.get("conferitori_tipi_latte", [])]
@@ -113,11 +114,11 @@ def get_conferimenti_caseificio_dop_dettaglio(client, caseificio_id, data_giorno
         client.table("conferitori")
         .select("*, conferitori_tipi_latte(tipo_latte)")
         .eq("caseificio_id", caseificio_id)
-        .eq("attivo", True)
         .eq("tipo", "caseificio")
         .execute()
         .data
     )
+    conferitori = [c for c in conferitori if attivo_alla_data(c, data_giorno)]  # attivo IN QUEL GIORNO
     conferitori = [
         c for c in conferitori
         if "bufala_dop" in [t["tipo_latte"] for t in c.get("conferitori_tipi_latte", [])]
@@ -143,10 +144,10 @@ def get_produzione_giorno(client, caseificio_id, data_giorno, contiene_nel_nome)
         client.table("prodotti")
         .select("*")
         .eq("caseificio_id", caseificio_id)
-        .eq("attivo", True)
         .execute()
         .data
     )
+    prodotti = [p for p in prodotti if attivo_alla_data(p, data_giorno)]  # attivo IN QUEL GIORNO
     match = [p for p in prodotti if contiene_nel_nome.lower() in p["nome"].lower()]
     totale = 0.0
     for p in match:
@@ -170,10 +171,10 @@ def get_prodotto_e_produzione_giorno(client, caseificio_id, data_giorno, contien
         client.table("prodotti")
         .select("*")
         .eq("caseificio_id", caseificio_id)
-        .eq("attivo", True)
         .execute()
         .data
     )
+    prodotti = [p for p in prodotti if attivo_alla_data(p, data_giorno)]  # attivo IN QUEL GIORNO
     match = [p for p in prodotti if contiene_nel_nome.lower() in p["nome"].lower()]
     if solo_dop is not None:
         match = [p for p in match if p["is_dop"] == solo_dop]
@@ -198,11 +199,11 @@ def get_altri_formaggi_dop_giorno(client, caseificio_id, data_giorno, escludi_pr
         client.table("prodotti")
         .select("*")
         .eq("caseificio_id", caseificio_id)
-        .eq("attivo", True)
         .eq("is_dop", True)
         .execute()
         .data
     )
+    prodotti = [p for p in prodotti if attivo_alla_data(p, data_giorno)]  # attivo IN QUEL GIORNO
     match = [p for p in prodotti if p["id"] != escludi_prodotto_id and "ricotta" not in p["nome"].lower()]
     totale = 0.0
     for p in match:
@@ -271,9 +272,10 @@ def numero_scheda(data_giorno):
 def calcola_lotto(prodotto, data_giorno):
     if not prodotto:
         return ""
-    tipo_lotto = prodotto.get("tipo_lotto")
+    # tipo lotto e giorni di scadenza IN VIGORE in quel giorno (le modifiche valgono dal periodo
+    # in cui sono state fatte, non sul passato - richiesta 22/11)
+    tipo_lotto, giorni = config_lotto_alla_data(prodotto, data_giorno)
     if tipo_lotto == "data_scadenza":
-        giorni = int(prodotto.get("giorni_scadenza") or 0)
         return (data_giorno + _dt.timedelta(days=giorni)).strftime("%d/%m/%Y")
     if tipo_lotto == "giuliano":
         return str(data_giorno.timetuple().tm_yday)
@@ -283,7 +285,7 @@ def calcola_lotto(prodotto, data_giorno):
 def calcola_scadenza(prodotto, data_giorno):
     if not prodotto:
         return ""
-    giorni = int(prodotto.get("giorni_scadenza") or 0)
+    _, giorni = config_lotto_alla_data(prodotto, data_giorno)
     return (data_giorno + _dt.timedelta(days=giorni)).strftime("%d/%m/%Y")
 
 
