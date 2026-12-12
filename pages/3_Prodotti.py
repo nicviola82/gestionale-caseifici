@@ -8,6 +8,7 @@ import streamlit as st
 from db import get_client
 from auth import login_form, logout_button, is_owner
 from ui_helpers import mostra_header_caseificio
+from periodi import data_effetto, attivo_alla_data, config_lotto_alla_data, aggiorna_storico_lotto
 
 st.set_page_config(page_title="Prodotti", layout="wide")
 if not login_form():
@@ -22,6 +23,14 @@ caseificio_id = st.session_state.get("caseificio_id")
 if not caseificio_id:
     st.info("Seleziona un caseificio dalla pagina principale.")
     st.stop()
+
+# Attivazione/eliminazione e cambio di LOTTO valgono DAL periodo selezionato (inizio settimana/mese),
+# mai sui periodi precedenti (richiesta 22/11). Se non c'e' un periodo selezionato, da oggi.
+DATA_EFFETTO = data_effetto(st.session_state)
+if st.session_state.get("periodo_inizio"):
+    st.info(f"Le modifiche di attivazione, eliminazione e lotto valgono dal **{DATA_EFFETTO.strftime('%d/%m/%Y')}** (inizio del periodo selezionato). I periodi precedenti restano com'erano.")
+else:
+    st.warning("Nessun periodo selezionato: le modifiche di attivazione, eliminazione e lotto varranno da OGGI. Seleziona un periodo dalla pagina principale per sceglierne l'inizio.")
 
 PRODOTTI_BASE = [
     "Mozzarella di Bufala Campana DOP", "Mozzarella di Bufala Campana DOP Affumicata",
@@ -112,13 +121,18 @@ else:
     for p in prodotti:
         col1, col2, col3, col4 = st.columns([1, 4, 1, 1])
         with col1:
-            nuovo_stato = st.checkbox("Attivo", value=p["attivo"], key=f"prod_att_{p['id']}")
-            if nuovo_stato != p["attivo"] and is_owner():
-                client.table("prodotti").update({"attivo": nuovo_stato}).eq("id", p["id"]).execute()
+            stato_alla_data = attivo_alla_data(p, DATA_EFFETTO)
+            nuovo_stato = st.checkbox("Attivo", value=stato_alla_data, key=f"prod_att_{p['id']}_{DATA_EFFETTO}")
+            if nuovo_stato != stato_alla_data and is_owner():
+                if nuovo_stato:
+                    client.table("prodotti").update({"attivo": True, "disattivato_dal": None}).eq("id", p["id"]).execute()
+                else:
+                    client.table("prodotti").update({"attivo": False, "disattivato_dal": str(DATA_EFFETTO)}).eq("id", p["id"]).execute()
                 st.rerun()
         with col2:
             dop_lbl = " (DOP)" if p["is_dop"] else ""
-            lotto_lbl = TIPI_LOTTO_LABEL.get(p["tipo_lotto"], p["tipo_lotto"])
+            tipo_lotto_vig, giorni_vig = config_lotto_alla_data(p, DATA_EFFETTO)
+            lotto_lbl = TIPI_LOTTO_LABEL.get(tipo_lotto_vig, tipo_lotto_vig)
             extra = []
             if p.get("abbreviazione"):
                 extra.append(f"abbr. \"{p['abbreviazione']}\"")
@@ -128,7 +142,7 @@ else:
                 extra.append("multi-terzi")
             extra.append(TIPI_VENDITA_LABEL.get(p.get("tipo_vendita") or "entrambe", "Entrambe"))
             extra_txt = f" [{', '.join(extra)}]" if extra else ""
-            st.write(f"**{p['nome']}{dop_lbl}** — lotto: {lotto_lbl}, scadenza: +{p.get('giorni_scadenza') or 0} giorni"
+            st.write(f"**{p['nome']}{dop_lbl}** — lotto: {lotto_lbl}, scadenza: +{giorni_vig} giorni"
                      + (f", resa automatica {p['resa_automatica_percent']}%" if p.get("resa_automatica_percent") else "")
                      + extra_txt)
         with col3:
@@ -143,11 +157,11 @@ else:
                         m_is_dop = st.checkbox("Prodotto DOP", value=p["is_dop"], key=f"m_dop_{p['id']}")
                         m_tipo_lotto = st.radio(
                             "Tipo di lotto", TIPI_LOTTO, format_func=lambda x: TIPI_LOTTO_LABEL[x],
-                            index=TIPI_LOTTO.index(p["tipo_lotto"]), key=f"m_lotto_{p['id']}",
+                            index=TIPI_LOTTO.index(tipo_lotto_vig) if tipo_lotto_vig in TIPI_LOTTO else 0, key=f"m_lotto_{p['id']}_{DATA_EFFETTO}",
                         )
                         m_giorni_scadenza = st.number_input(
                             "Giorni di scadenza dalla produzione", min_value=0, step=1,
-                            value=p.get("giorni_scadenza") or 0, key=f"m_giorni_{p['id']}",
+                            value=giorni_vig, key=f"m_giorni_{p['id']}_{DATA_EFFETTO}",
                         )
                         m_resa = st.number_input(
                             "Resa automatica % (0 = nessuna)", min_value=0.0, max_value=100.0,
@@ -167,19 +181,24 @@ else:
                             "Questo prodotto STABILISCE LA RESA del giorno", value=p.get("stabilisce_resa", False), key=f"m_resa_flag_{p['id']}",
                         )
                         if st.form_submit_button("Salva modifiche"):
-                            client.table("prodotti").update({
+                            aggiornamento = {
                                 "nome": m_nome,
                                 "abbreviazione": m_abbreviazione or None,
                                 "is_dop": m_is_dop,
-                                "tipo_lotto": m_tipo_lotto,
-                                "giorni_scadenza": int(m_giorni_scadenza),
                                 "resa_automatica_percent": m_resa if m_resa > 0 else None,
                                 "mostra_in_produzioni": m_mostra_produzioni,
                                 "tipo_vendita": m_tipo_vendita,
                                 "consente_piu_terzi": m_consente_piu_terzi,
                                 "stabilisce_resa": m_stabilisce_resa,
-                            }).eq("id", p["id"]).execute()
-                            st.success("Prodotto aggiornato.")
+                            }
+                            # LOTTO e giorni di scadenza: se cambiati valgono SOLO dal periodo selezionato
+                            # in poi (si conserva lo storico, i periodi precedenti non cambiano)
+                            if (m_tipo_lotto, int(m_giorni_scadenza)) != (tipo_lotto_vig, int(giorni_vig)):
+                                aggiornamento["storico_lotto"] = aggiorna_storico_lotto(p, m_tipo_lotto, m_giorni_scadenza, DATA_EFFETTO)
+                                aggiornamento["tipo_lotto"] = m_tipo_lotto
+                                aggiornamento["giorni_scadenza"] = int(m_giorni_scadenza)
+                            client.table("prodotti").update(aggiornamento).eq("id", p["id"]).execute()
+                            st.success("Prodotto aggiornato." + (f" Il nuovo lotto vale dal {DATA_EFFETTO.strftime('%d/%m/%Y')}." if "storico_lotto" in aggiornamento else ""))
                             st.rerun()
 
                     # ------------------------------------------------------------
@@ -227,11 +246,19 @@ else:
                             st.rerun()
         with col4:
             if is_owner():
-                if st.button("🗑️", key=f"prod_del_{p['id']}", help="Elimina prodotto"):
+                if st.button("🗑️", key=f"prod_del_{p['id']}", help="Elimina prodotto dal periodo selezionato in poi"):
                     st.session_state[f"prod_conferma_del_{p['id']}"] = True
                 if st.session_state.get(f"prod_conferma_del_{p['id']}"):
+                    st.caption(f"Sparira' dal {DATA_EFFETTO.strftime('%d/%m/%Y')} in poi; i periodi precedenti restano invariati.")
                     if st.button("Conferma eliminazione", key=f"prod_del_conferma_{p['id']}"):
-                        client.table("prodotti").delete().eq("id", p["id"]).execute()
+                        ha_dati = client.table("produzioni").select("id").eq("prodotto_id", p["id"]).limit(1).execute().data
+                        if ha_dati:
+                            # ha uno storico di produzioni: NON si cancella (si perderebbe il passato),
+                            # si chiude solo dal periodo selezionato
+                            client.table("prodotti").update({"attivo": False, "disattivato_dal": str(DATA_EFFETTO)}).eq("id", p["id"]).execute()
+                            st.success(f"Prodotto eliminato dal {DATA_EFFETTO.strftime('%d/%m/%Y')} in poi. Lo storico precedente e' stato conservato.")
+                        else:
+                            client.table("prodotti").delete().eq("id", p["id"]).execute()
+                            st.success("Prodotto eliminato (non aveva nessuna produzione registrata).")
                         st.session_state.pop(f"prod_conferma_del_{p['id']}", None)
-                        st.success("Prodotto eliminato.")
                         st.rerun()
