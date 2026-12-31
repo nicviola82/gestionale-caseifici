@@ -54,6 +54,7 @@ if is_owner():
             n_sede_operativa = st.text_input("Sede operativa")
             n_piva = st.text_input("P.IVA")
             n_is_dop = st.checkbox("Caseificio linea DOP")
+            n_laboratorio = st.text_input("Laboratorio di analisi che segue il caseificio (es. QAS)")
 
             col1, col2 = st.columns(2)
             with col1:
@@ -72,6 +73,7 @@ if is_owner():
                     "sede_operativa": n_sede_operativa,
                     "piva": n_piva,
                     "is_dop": n_is_dop,
+                    "laboratorio": n_laboratorio.strip() or None,
                     "aut_852_numero": n_aut_852_numero,
                     "aut_852_rilascio": str(n_aut_852_rilascio) if n_aut_852_rilascio else None,
                     "aut_852_scadenza": str(n_aut_852_scadenza) if n_aut_852_scadenza else None,
@@ -115,6 +117,8 @@ if is_owner():
             m_sede_operativa = st.text_input("Sede operativa", value=caseificio_corrente.get("sede_operativa") or "")
             m_piva = st.text_input("P.IVA", value=caseificio_corrente.get("piva") or "")
             m_is_dop = st.checkbox("Caseificio linea DOP", value=caseificio_corrente.get("is_dop", False))
+            m_laboratorio = st.text_input("Laboratorio di analisi che segue il caseificio (es. QAS)",
+                                          value=caseificio_corrente.get("laboratorio") or "")
 
             col1, col2 = st.columns(2)
             with col1:
@@ -145,6 +149,7 @@ if is_owner():
                     "sede_operativa": m_sede_operativa,
                     "piva": m_piva,
                     "is_dop": m_is_dop,
+                    "laboratorio": m_laboratorio.strip() or None,
                     "aut_852_numero": m_aut_852_numero,
                     "aut_852_rilascio": str(m_aut_852_rilascio) if m_aut_852_rilascio else None,
                     "aut_852_scadenza": str(m_aut_852_scadenza) if m_aut_852_scadenza else None,
